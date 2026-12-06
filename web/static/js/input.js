@@ -46,6 +46,14 @@ export class Input extends EventTarget {
     this.emit('cursor', { x, y, visible, pressed, source: 'gesture' });
   }
 
+  /** Cursor from the in-page tracker: already mirrored to match what the user sees. */
+  trackerCursor(x, y, visible, pressed) {
+    this.lastGestureAt = performance.now();
+    if (pressed && !this.pressed && visible) this.requestSelect('gesture');
+    this.pressed = pressed;
+    this.emit('cursor', { x, y, visible, pressed, source: 'gesture' });
+  }
+
   gesture(m) {
     this.lastGestureAt = performance.now();
     const name = String(m.name || '').toLowerCase();
@@ -106,6 +114,7 @@ export class Input extends EventTarget {
   bindKeyboard() {
     addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target?.closest?.('input, textarea')) return;
       const k = e.key;
       const act = (name, extra) => { e.preventDefault(); this.emit('action', { name, source: 'keyboard', ...extra }); };
       switch (k) {

@@ -3,10 +3,16 @@
 // or permission is denied, HandTune just keeps its dark background.
 
 export class Camera {
-  constructor(video) {
+  constructor(video, visible = true) {
     this.video = video;
     this.stream = null;
-    this.on = false;
+    this.on = false;      // stream running
+    this.visible = visible; // backdrop shown (tracking works either way)
+  }
+
+  setVisible(v) {
+    this.visible = v;
+    document.body.classList.toggle('cam-on', v && this.on);
   }
 
   async start() {
@@ -20,7 +26,7 @@ export class Camera {
       this.video.srcObject = this.stream;
       await this.video.play().catch(() => {});
       this.on = true;
-      document.body.classList.add('cam-on');
+      this.setVisible(this.visible);
       return true;
     } catch (err) {
       console.info('[handtune] camera backdrop unavailable:', err?.name || err);
@@ -36,8 +42,9 @@ export class Camera {
     document.body.classList.remove('cam-on');
   }
 
-  async toggle() {
-    if (this.on) { this.stop(); return false; }
-    return this.start();
+  /** Show or hide the backdrop without interrupting hand tracking. Returns the new visibility. */
+  toggleVisible() {
+    this.setVisible(!this.visible);
+    return this.visible;
   }
 }

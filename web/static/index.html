@@ -13,6 +13,7 @@
   <div id="scrim"></div>
 
   <main id="stage" aria-label="Album selector"></main>
+  <canvas id="hands" aria-hidden="true"></canvas>
 
   <section id="meta" aria-live="polite"></section>
   <div id="nowplaying"></div>
@@ -30,9 +31,9 @@
         <h3>Gestures</h3>
         <p><b>Move hand</b> hover albums</p>
         <p><b>Pinch</b> pick / play&nbsp;&middot;&nbsp;pause</p>
-        <p><b>Swipe left / right</b> next / previous</p>
-        <p><b>Open palm</b> back to the grid</p>
-        <p><b>Fist</b> play / pause</p>
+        <p><b>Swipe right / left</b> next / previous</p>
+        <p><b>Pinch the centre cover</b> play / pause</p>
+        <p><b>Pinch a side cover</b> jump to it</p>
       </div>
       <div>
         <h3>Keyboard &amp; mouse</h3>
@@ -57,8 +58,13 @@
       <div class="pulse"><i></i><i></i><i></i></div>
       <h1>HandTune</h1>
       <p id="start-msg">Pick songs with a wave of your hand.</p>
+      <form id="source-form" class="source-form">
+        <input id="source-url" type="text" inputmode="url" placeholder="Paste Spotify or YouTube Music URL (optional)" autocomplete="off" spellcheck="false" aria-label="Spotify or YouTube Music URL">
+        <button id="source-btn" type="submit">Load</button>
+      </form>
+      <div id="source-status" class="source-status" aria-live="polite"></div>
       <button id="start-btn" type="button">Start</button>
-      <small>Click or press any key. Your camera is only used as a background mirror.</small>
+      <small>Click Start or press any key outside the box, then allow the camera. Hand tracking runs on your device; video is never uploaded or stored.</small>
     </div>
   </div>
 

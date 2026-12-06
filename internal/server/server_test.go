@@ -371,3 +371,35 @@ func TestGesturePostRelaysToSockets(t *testing.T) {
 		t.Fatalf("invalid gesture should 400, got %d", resp.StatusCode)
 	}
 }
+
+func TestSourceEndpoint(t *testing.T) {
+	lib := library.New(&library.Demo{Count: 3})
+	_ = lib.Rescan(context.Background())
+	pl := player.New(lib)
+	s := New(Config{
+		Addr:   "127.0.0.1:0",
+		Source: "demo",
+		NewURLProvider: func(u string) library.Provider {
+			return &library.Demo{Count: 5}
+		},
+	}, lib, pl)
+	h := s.Handler()
+
+	// Invalid URL is rejected with 400 without replacing the existing library.
+	req := httptest.NewRequest("POST", "http://127.0.0.1:8080/api/source", strings.NewReader(`{"url":"https://evil.example/x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || lib.Len() != 3 {
+		t.Fatalf("bad source: code=%d len=%d", rec.Code, lib.Len())
+	}
+
+	// Valid Spotify/YouTube Music URL replaces the library via LoadProviders.
+	req = httptest.NewRequest("POST", "http://127.0.0.1:8080/api/source", strings.NewReader(`{"url":"https://open.spotify.com/playlist/37i9dQZF1DX3csziQj0d5b"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || lib.Len() != 5 {
+		t.Fatalf("valid source: code=%d len=%d body=%s", rec.Code, lib.Len(), rec.Body.String())
+	}
+}

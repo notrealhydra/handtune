@@ -35,16 +35,21 @@ export class Meta {
 
     root.replaceChildren(line, bar);
     this.visible = false;
+    this.lastPosKey = '';
   }
 
   setTrack(t) {
     this.artist.textContent = t ? t.artist : '';
     this.title.textContent = t ? `“${t.title}”` : '';
+    this.lastPosKey = '';
     this.setProgress(0, t?.duration || 0);
   }
 
   setProgress(pos, dur) {
     const f = dur > 0 ? Math.min(1, Math.max(0, pos / dur)) : 0;
+    const key = `${Math.round(f * 1000)}|${Math.floor(pos)}|${Math.floor(dur)}`;
+    if (key === this.lastPosKey) return;
+    this.lastPosKey = key;
     this.fill.style.width = `${f * 100}%`;
     this.knob.style.left = `${f * 100}%`;
     this.cur.textContent = fmtTime(pos);
@@ -84,6 +89,9 @@ export class NowPlaying {
   }
 
   set(track, playing, visible) {
+    const key = `${track?.id || ''}|${!!playing}|${!!visible}`;
+    if (key === this.lastKey) return;
+    this.lastKey = key;
     if (track) {
       if (this.trackId !== track.id) {
         this.img.src = `${track.coverUrl}?size=96`;

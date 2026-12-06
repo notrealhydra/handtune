@@ -342,15 +342,21 @@ export class Stage {
   }
 
   paint(t) {
-    const sc = Math.max(0.01, t.s.v) / this.BASE;
-    t.el.style.transform = `translate3d(${t.x.v.toFixed(2)}px,${t.y.v.toFixed(2)}px,0) scale(${sc.toFixed(4)})`;
     const op = clamp(t.o.v, 0, 1);
-    t.el.style.opacity = op.toFixed(3);
-    t.shade.style.opacity = clamp(t.d.v, 0, 1).toFixed(3);
-    t.edge.style.opacity = clamp(t.e.v, 0, 1).toFixed(3);
-    t.ring.style.opacity = clamp(t.r.v, 0, 1).toFixed(3);
     const vis = op > 0.01;
     if (vis !== t.vis) { t.el.style.visibility = vis ? 'visible' : 'hidden'; t.vis = vis; }
+    if (!vis) return;
+    const sc = Math.max(0.01, t.s.v) / this.BASE;
+    const tr = `translate3d(${t.x.v.toFixed(2)}px,${t.y.v.toFixed(2)}px,0) scale(${sc.toFixed(4)})`;
+    if (tr !== t.tr) { t.el.style.transform = tr; t.tr = tr; }
+    const opS = op.toFixed(3);
+    if (opS !== t.opS) { t.el.style.opacity = opS; t.opS = opS; }
+    const sd = clamp(t.d.v, 0, 1).toFixed(3);
+    if (sd !== t.sd) { t.shade.style.opacity = sd; t.sd = sd; }
+    const ed = clamp(t.e.v, 0, 1).toFixed(3);
+    if (ed !== t.ed) { t.edge.style.opacity = ed; t.ed = ed; }
+    const rg = clamp(t.r.v, 0, 1).toFixed(3);
+    if (rg !== t.rg) { t.ring.style.opacity = rg; t.rg = rg; }
     const z = Math.round(t.s.v);
     if (z !== t.z) { t.el.style.zIndex = String(z); t.z = z; }
     if (t.hot !== t.hotApplied) { t.el.classList.toggle('hot', t.hot); t.hotApplied = t.hot; }

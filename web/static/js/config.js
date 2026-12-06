@@ -38,7 +38,14 @@ export const CONFIG = {
   selectDebounceMs: 350,
 
   // --- Background / audio ---
-  camera: flag('camera', true),
+  camera: flag('camera', true),          // show the webcam mirror behind the grid
+  tracking: flag('track', true),         // run hand tracking in the page (needs camera permission)
+  skeleton: flag('skeleton', true),      // draw the tracked hand
+  // Let the hand reach the screen edges while staying well inside the camera frame
+  // (0.1 = the outer 10% of the frame on each side maps to the screen edge).
+  trackMargin: num('margin', 0.08),
+  // Self-hosted MediaPipe folder (vision_bundle.mjs, wasm/, hand_landmarker.task). Empty = auto.
+  mediapipeBase: q.get('mpbase') || '',
   audio: flag('audio', true),   // set audio=0 on a second screen that should not play sound
   autostart: flag('autostart', false), // skip the start screen (needs a browser flag for sound, see README)
   volumeStep: 0.1,
@@ -46,6 +53,7 @@ export const CONFIG = {
 
   // --- Gesture vocabulary -------------------------------------------------
   // Left: the name your gesture system sends in {"type":"gesture","name":...}
+  // swipe_right = hand moved toward the right of the screen = next.
   // Right: what the UI should do. Add your own names freely.
   // Actions: select, back, next, prev, playpause, volume_up, volume_down,
   //          seek_forward, seek_back, page_next, page_prev
@@ -56,7 +64,7 @@ export const CONFIG = {
     // leave the player
     back: 'back', palm: 'back', open_palm: 'back', cancel: 'back', release: 'back',
     // track / page navigation (swipe direction = direction the hand moves on screen)
-    swipe_left: 'next', swipe_right: 'prev', next: 'next', prev: 'prev', previous: 'prev',
+    swipe_right: 'next', swipe_left: 'prev', next: 'next', prev: 'prev', previous: 'prev',
     swipe_up: 'page_next', swipe_down: 'page_prev',
     // transport
     fist: 'playpause', playpause: 'playpause', play_pause: 'playpause', toggle: 'playpause',

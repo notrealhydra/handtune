@@ -25,6 +25,7 @@ type Track struct {
 	Duration  float64 `json:"duration"` // seconds; 0 when unknown until first played
 	StreamURL string  `json:"streamUrl"`
 	CoverURL  string  `json:"coverUrl"`
+	YouTubeID string  `json:"youtubeId,omitempty"`
 }
 
 // Item is a Track plus the provider-private reference needed to open it.
@@ -70,15 +71,32 @@ func New(providers ...Provider) *Library {
 	return &Library{providers: providers, index: map[string]int{}, thumbs: thumbCache{m: map[string][]byte{}}}
 }
 
+type orderPreserver interface {
+	PreserveOrder() bool
+}
+
 // Rescan rebuilds the index from all providers. A failing provider is reported
 // in the returned error but does not prevent the others from loading.
 func (l *Library) Rescan(ctx context.Context) error {
+	l.mu.RLock()
+	provs := append([]Provider(nil), l.providers...)
+	l.mu.RUnlock()
+	return l.scanAndCommit(ctx, provs, false)
+}
+
+// LoadProviders scans a new set of providers and replaces the library only if
+// at least one track is found, keeping the previous library intact on failure.
+func (l *Library) LoadProviders(ctx context.Context, providers ...Provider) error {
+	return l.scanAndCommit(ctx, providers, true)
+}
+
+func (l *Library) scanAndCommit(ctx context.Context, providers []Provider, requireNonEmpty bool) error {
 	var (
 		items  []Item
 		owners []Provider
 		errs   []error
 	)
-	for _, p := range l.providers {
+	for _, p := range providers {
 		found, err := p.Scan(ctx)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", p.Name(), err))
@@ -88,21 +106,35 @@ func (l *Library) Rescan(ctx context.Context) error {
 			owners = append(owners, p)
 		}
 	}
-	// Stable, human-friendly order: artist, album, title.
+	if requireNonEmpty && len(items) == 0 {
+		if err := errors.Join(errs...); err != nil {
+			return err
+		}
+		return errors.New("library: no tracks found")
+	}
+	preserveOrder := false
+	if len(providers) == 1 {
+		if op, ok := providers[0].(orderPreserver); ok && op.PreserveOrder() {
+			preserveOrder = true
+		}
+	}
 	order := make([]int, len(items))
 	for i := range order {
 		order[i] = i
 	}
-	sort.SliceStable(order, func(a, b int) bool {
-		x, y := items[order[a]].Track, items[order[b]].Track
-		if k1, k2 := strings.ToLower(x.Artist), strings.ToLower(y.Artist); k1 != k2 {
-			return k1 < k2
-		}
-		if k1, k2 := strings.ToLower(x.Album), strings.ToLower(y.Album); k1 != k2 {
-			return k1 < k2
-		}
-		return strings.ToLower(x.Title) < strings.ToLower(y.Title)
-	})
+	if !preserveOrder {
+		// Stable, human-friendly order: artist, album, title.
+		sort.SliceStable(order, func(a, b int) bool {
+			x, y := items[order[a]].Track, items[order[b]].Track
+			if k1, k2 := strings.ToLower(x.Artist), strings.ToLower(y.Artist); k1 != k2 {
+				return k1 < k2
+			}
+			if k1, k2 := strings.ToLower(x.Album), strings.ToLower(y.Album); k1 != k2 {
+				return k1 < k2
+			}
+			return strings.ToLower(x.Title) < strings.ToLower(y.Title)
+		})
+	}
 	sortedItems := make([]Item, len(items))
 	sortedOwners := make([]Provider, len(items))
 	index := make(map[string]int, len(items))
@@ -112,6 +144,7 @@ func (l *Library) Rescan(ctx context.Context) error {
 	}
 
 	l.mu.Lock()
+	l.providers = append([]Provider(nil), providers...)
 	l.items, l.owner, l.index = sortedItems, sortedOwners, index
 	l.mu.Unlock()
 	l.thumbs.reset()

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sshcomet/handtune/internal/library"
@@ -23,11 +24,14 @@ import (
 // Config configures a Server.
 type Config struct {
 	Addr           string   // listen address, used to decide the Host-header policy
-	Source         string   // human-readable library source ("demo", "local")
+	Source         string   // human-readable library source ("demo", "local", "ytmusic")
 	Version        string   // reported to clients
 	AllowedOrigins []string // extra browser origins allowed to use the API/WebSocket
 	Web            fs.FS    // static UI files
 	Logger         *slog.Logger
+	// Optional factory for switching to a Spotify/YouTube Music URL via POST /api/source.
+	// Defaults to &library.YTMusic{PlaylistURL: url}.
+	NewURLProvider func(url string) library.Provider
 }
 
 // Server is the HandTune HTTP/WebSocket application.
@@ -38,6 +42,8 @@ type Server struct {
 	hub          *Hub
 	log          *slog.Logger
 	loopbackOnly bool
+	srcMu        sync.RWMutex
+	source       string
 }
 
 // New builds a Server and subscribes it to player changes.
@@ -45,7 +51,7 @@ func New(cfg Config, lib *library.Library, pl *player.Player) *Server {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	s := &Server{cfg: cfg, lib: lib, pl: pl, hub: newHub(), log: cfg.Logger}
+	s := &Server{cfg: cfg, lib: lib, pl: pl, hub: newHub(), log: cfg.Logger, source: cfg.Source}
 	s.loopbackOnly = isLoopbackAddr(cfg.Addr)
 	pl.OnChange(func(st player.State) {
 		s.hub.broadcastJSON(map[string]any{"type": "state", "state": st}, nil, false)
@@ -62,6 +68,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/library", s.handleLibrary)
 	mux.HandleFunc("POST /api/rescan", s.handleRescan)
+	mux.HandleFunc("POST /api/source", s.handleSource)
 	mux.HandleFunc("GET /api/tracks/{id}/stream", s.handleStream)
 	mux.HandleFunc("GET /api/tracks/{id}/cover", s.handleCover)
 
@@ -97,8 +104,13 @@ func (s *Server) Shutdown(ctx context.Context) { s.hub.closeAll() }
 
 // ------------------------------------------------------------------ guard
 
+// The CDN hosts are only used if MediaPipe is not self-hosted under /vendor/mediapipe
+// (see scripts/vendor-mediapipe.sh). 'wasm-unsafe-eval' lets the browser compile
+// MediaPipe's WebAssembly; it does not allow eval() of strings.
 const csp = "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; " +
-	"connect-src 'self' ws: wss:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+	"connect-src 'self' ws: wss: https://cdn.jsdelivr.net https://storage.googleapis.com; " +
+	"style-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; " +
+	"worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
 
 // guard blocks DNS-rebinding (Host check when bound to loopback) and
 // cross-site requests (Origin check on anything that changes state), then
@@ -224,9 +236,21 @@ func (s *Server) stateOrErr(fn func() (player.State, error)) http.HandlerFunc {
 
 // -------------------------------------------------------------- handlers
 
+func (s *Server) getSource() string {
+	s.srcMu.RLock()
+	defer s.srcMu.RUnlock()
+	return s.source
+}
+
+func (s *Server) setSource(src string) {
+	s.srcMu.Lock()
+	s.source = src
+	s.srcMu.Unlock()
+}
+
 func (s *Server) handleLibrary(w http.ResponseWriter, r *http.Request) {
 	tracks := s.lib.Tracks()
-	writeJSON(w, http.StatusOK, map[string]any{"source": s.cfg.Source, "count": len(tracks), "tracks": tracks})
+	writeJSON(w, http.StatusOK, map[string]any{"source": s.getSource(), "count": len(tracks), "tracks": tracks})
 }
 
 func (s *Server) handleRescan(w http.ResponseWriter, r *http.Request) {
@@ -235,6 +259,46 @@ func (s *Server) handleRescan(w http.ResponseWriter, r *http.Request) {
 	}
 	s.hub.broadcastJSON(map[string]any{"type": "library", "count": s.lib.Len()}, nil, false)
 	writeJSON(w, http.StatusOK, map[string]any{"count": s.lib.Len()})
+}
+
+func (s *Server) handleSource(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		URL string `json:"url"`
+	}
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	rawURL := strings.TrimSpace(body.URL)
+	if rawURL == "" {
+		writeErr(w, http.StatusBadRequest, "url is required")
+		return
+	}
+	if err := library.ValidateSourceURL(rawURL); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var prov library.Provider
+	if s.cfg.NewURLProvider != nil {
+		prov = s.cfg.NewURLProvider(rawURL)
+	} else {
+		prov = &library.YTMusic{PlaylistURL: rawURL}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	defer cancel()
+	if err := s.lib.LoadProviders(ctx, prov); err != nil {
+		s.log.Warn("load source failed", "url", rawURL, "err", err)
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.setSource(prov.Name())
+	if cur := s.pl.State().TrackID; cur != "" {
+		if _, ok := s.lib.Get(cur); !ok {
+			s.pl.Pause()
+		}
+	}
+	tracks := s.lib.Tracks()
+	s.hub.broadcastJSON(map[string]any{"type": "library", "count": len(tracks)}, nil, false)
+	writeJSON(w, http.StatusOK, map[string]any{"source": s.getSource(), "count": len(tracks), "tracks": tracks})
 }
 
 func (s *Server) handleStream(w http.ResponseWriter, r *http.Request) {
@@ -279,7 +343,7 @@ func (s *Server) handleCover(w http.ResponseWriter, r *http.Request) {
 		mime = "application/octet-stream"
 	}
 	w.Header().Set("Content-Type", mime)
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	w.Header().Set("Cache-Control", "public, max-age=3600")
 	_, _ = w.Write(data)
 }
 

@@ -21,8 +21,13 @@ export class Api extends EventTarget {
       headers: { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
-    return r.json().catch(() => ({}));
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data?.error || `${path}: HTTP ${r.status}`);
+    return data;
+  }
+
+  async setSource(url) {
+    return this.post('/api/source', { url });
   }
 
   connect() {

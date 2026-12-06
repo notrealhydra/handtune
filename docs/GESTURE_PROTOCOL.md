@@ -26,13 +26,15 @@ your own names and add them there. Defaults:
 |---|---|
 | select (pick album / play-pause in player / seek on the bar) | `select`, `pinch`, `pinch_start`, `click`, `tap`, `grab` |
 | back to grid | `back`, `open_palm`, `palm`, `cancel`, `release` |
-| next / previous (track in player, page in grid) | `swipe_left` / `swipe_right`, `next` / `prev` |
+| next / previous (track in player, page in grid) | `swipe_right` / `swipe_left`, `next` / `prev` |
 | page up / down | `swipe_up`, `swipe_down` |
 | play / pause | `fist`, `playpause` |
 | volume | `thumbs_up`, `thumbs_down`, or `{"name":"volume","value":0.6}` |
 | seek | `seek_forward`, `seek_back` |
 
-`swipe_left` means the hand moved toward the **left of the screen** (= next).
+`swipe_right` means the hand moved toward the **right of the screen** (= next), matching `vision/gesture_recognizer.py`.
+
+Hand tracking is built into the page; this protocol is for external trackers (like the Python bridge).
 
 The server replies with `hello`, then `state` messages whenever playback
 changes. You can ignore them, or use them to show feedback in your own app.

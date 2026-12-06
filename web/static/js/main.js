@@ -3,6 +3,7 @@ import { Api } from './api.js';
 import { Input } from './input.js';
 import { Stage } from './stage.js';
 import { Camera } from './camera.js';
+import { HandTracker } from './tracker.js';
 import { AudioOut } from './audio.js';
 import { Meta, NowPlaying, Status, toast } from './ui.js';
 
@@ -11,7 +12,7 @@ const $ = (id) => document.getElementById(id);
 const api = new Api();
 const input = new Input(api);
 const stage = new Stage($('stage'));
-const camera = new Camera($('cam'));
+const camera = new Camera($('cam'), CONFIG.camera);
 const meta = new Meta($('meta'));
 const nowPlaying = new NowPlaying($('nowplaying'));
 const status = new Status($('status'));
@@ -22,6 +23,16 @@ const byId = new Map();
 let state = null;
 let started = false;
 let metaTrackId = null;
+let trackerState = 'off'; // off | loading | ready | tracking | error | nocam
+let trackerDetail = '';
+
+const tracker = new HandTracker({
+  video: $('cam'),
+  canvas: $('hands'),
+  onCursor: (x, y, visible, pressed) => input.trackerCursor(x, y, visible, pressed),
+  onGesture: (name) => input.gesture({ name }),
+  onStatus: (s, detail) => { trackerState = s; trackerDetail = detail || ''; updateStatus(); },
+});
 
 const audioOut = new AudioOut($('audio'), api, (id) => byId.get(id));
 audioOut.enabled = CONFIG.audio;
@@ -139,7 +150,10 @@ function handleAction(a) {
       }
       break;
     }
-    case 'toggle_camera': camera.toggle().then((on) => toast(on ? 'Camera backdrop on' : 'Camera backdrop off', 1400)); break;
+    case 'toggle_camera':
+      if (!camera.on) { camera.start().then((ok) => { if (ok && CONFIG.tracking) tracker.start(); }); break; }
+      toast(camera.toggleVisible() ? 'Camera backdrop on' : 'Camera backdrop off', 1400);
+      break;
     case 'toggle_help': document.body.classList.toggle('help'); break;
     case 'fullscreen':
       if (document.fullscreenElement) document.exitFullscreen();
@@ -170,6 +184,10 @@ api.on('error', (m) => console.warn('[handtune] server:', m.message));
 
 async function loadLibrary() {
   const lib = await api.library();
+  return applyLibrary(lib);
+}
+
+function applyLibrary(lib) {
   tracks = lib.tracks || [];
   byId.clear();
   tracks.forEach((t) => byId.set(t.id, t));
@@ -237,8 +255,13 @@ function frame(now) {
 }
 
 function updateStatus() {
+  const recent = input.lastGestureAt > 0 && performance.now() - input.lastGestureAt < 3000;
   if (!api.connected) status.set('offline', 'Server connection lost — retrying…');
-  else if (performance.now() - input.lastGestureAt < 3000 && input.lastGestureAt > 0) status.set('live', 'Gesture input active');
+  else if (trackerState === 'loading') status.set('idle', trackerDetail || 'Loading hand-tracking model…');
+  else if (trackerState === 'error') status.set('offline', trackerDetail);
+  else if (trackerState === 'nocam') status.set('idle', 'Camera unavailable · mouse and keyboard still work');
+  else if (recent) status.set('live', trackerState === 'tracking' ? 'Hand tracking active' : 'Gesture input active');
+  else if (trackerState === 'ready' || trackerState === 'tracking') status.set('idle', 'Hand tracking ready · show your hand to the camera');
   else status.set('idle', 'Connected · waiting for gesture input (mouse works too)');
 }
 setInterval(updateStatus, 500);
@@ -249,14 +272,57 @@ async function start() {
   if (started) return;
   started = true;
   document.body.classList.add('started');
-  if (CONFIG.camera) camera.start();
   stage.begin();
+  // Camera permission is asked now, from the user's click. One stream feeds both
+  // the mirror backdrop and the hand tracker.
+  if (CONFIG.camera || CONFIG.tracking) {
+    const ok = await camera.start();
+    if (ok && CONFIG.tracking) tracker.start();
+    else if (!ok && CONFIG.tracking) {
+      trackerState = 'nocam';
+      toast('Camera unavailable or blocked. Mouse and keyboard still work.', 4500);
+      updateStatus();
+    }
+  }
+}
+
+let loadedSourceUrl = '';
+let loadingSource = false;
+
+async function applyCustomSource(url) {
+  const trimmed = url.trim();
+  if (!trimmed || trimmed === loadedSourceUrl || loadingSource) return true;
+  const statusEl = $('source-status');
+  const loadBtn = $('source-btn');
+  const startBtn = $('start-btn');
+  loadingSource = true;
+  loadBtn.disabled = true;
+  startBtn.disabled = true;
+  statusEl.classList.remove('err');
+  statusEl.textContent = 'Fetching songs…';
+  try {
+    const lib = await api.setSource(trimmed);
+    applyLibrary(lib);
+    loadedSourceUrl = trimmed;
+    statusEl.textContent = `Loaded ${lib.count} ${lib.count === 1 ? 'song' : 'songs'}.`;
+    return true;
+  } catch (err) {
+    statusEl.classList.add('err');
+    statusEl.textContent = err?.message || 'Could not load that URL.';
+    return false;
+  } finally {
+    loadingSource = false;
+    loadBtn.disabled = false;
+    startBtn.disabled = false;
+  }
 }
 
 async function boot() {
   status.set('offline', 'Connecting…');
   try {
-    await loadLibrary();
+    const lib = await loadLibrary();
+    const statusEl = $('source-status');
+    if (lib?.count) statusEl.textContent = `${lib.count} songs ready`;
   } catch (err) {
     console.error(err);
     $('start-msg').textContent = 'Cannot reach the HandTune server. Is it running?';
@@ -267,9 +333,25 @@ async function boot() {
   requestAnimationFrame(frame);
 
   document.body.classList.add('ready');
-  const go = () => start();
+  $('source-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    await applyCustomSource($('source-url').value);
+  });
+  const go = async () => {
+    if (loadingSource) return;
+    const raw = $('source-url').value.trim();
+    if (raw && raw !== loadedSourceUrl) {
+      const ok = await applyCustomSource(raw);
+      if (!ok) return;
+    }
+    await start();
+  };
   $('start-btn').addEventListener('click', go);
-  addEventListener('keydown', go, { once: true });
+  addEventListener('keydown', (e) => {
+    if (started) return;
+    if (e.target?.closest?.('input, textarea, button')) return;
+    go();
+  });
   if (CONFIG.autostart) start();
 }
 
