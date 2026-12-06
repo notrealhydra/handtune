@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HandTune</title>
+  <meta name="description" content="Control your music with hand gestures.">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <video id="cam" autoplay playsinline muted></video>
+  <div id="scrim"></div>
+
+  <main id="stage" aria-label="Album selector"></main>
+
+  <section id="meta" aria-live="polite"></section>
+  <div id="nowplaying"></div>
+  <div id="cursor" aria-hidden="true"><i></i></div>
+
+  <div id="hud">
+    <div id="status" data-kind="offline"></div>
+    <div id="hint">Press <kbd>H</kbd> for controls</div>
+  </div>
+
+  <aside id="help">
+    <h2>Controls</h2>
+    <div class="cols">
+      <div>
+        <h3>Gestures</h3>
+        <p><b>Move hand</b> hover albums</p>
+        <p><b>Pinch</b> pick / play&nbsp;&middot;&nbsp;pause</p>
+        <p><b>Swipe left / right</b> next / previous</p>
+        <p><b>Open palm</b> back to the grid</p>
+        <p><b>Fist</b> play / pause</p>
+      </div>
+      <div>
+        <h3>Keyboard &amp; mouse</h3>
+        <p><kbd>Arrows</kbd> move &middot; <kbd>Enter</kbd> pick</p>
+        <p><kbd>Space</kbd> play / pause &middot; <kbd>Esc</kbd> back</p>
+        <p><kbd>N</kbd> / <kbd>P</kbd> next / previous track</p>
+        <p><kbd>+</kbd> <kbd>&minus;</kbd> volume &middot; <kbd>[</kbd> <kbd>]</kbd> seek</p>
+        <p><kbd>C</kbd> camera &middot; <kbd>F</kbd> fullscreen</p>
+      </div>
+    </div>
+  </aside>
+
+  <div id="toast" role="status"></div>
+
+  <div id="empty">
+    <h2>No music found</h2>
+    <p>Start HandTune with <code>-music /path/to/your/songs</code>, then reload.</p>
+  </div>
+
+  <div id="start">
+    <div class="start-inner">
+      <div class="pulse"><i></i><i></i><i></i></div>
+      <h1>HandTune</h1>
+      <p id="start-msg">Pick songs with a wave of your hand.</p>
+      <button id="start-btn" type="button">Start</button>
+      <small>Click or press any key. Your camera is only used as a background mirror.</small>
+    </div>
+  </div>
+
+  <audio id="audio" preload="auto"></audio>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
