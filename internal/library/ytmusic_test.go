@@ -359,3 +359,14 @@ func TestValidateSourceURLAndYouTubeSources(t *testing.T) {
 		t.Fatalf("next item mismatch: %+v", nextItems[0])
 	}
 }
+
+func TestDefaultPlaylistFallbackEmbed(t *testing.T) {
+	ytm := &YTMusic{PlaylistURL: DefaultSpotifyPlaylist}
+	items := ytm.loadDefaultFallback(musicSource{kind: srcSpotifyPlaylist, id: DefaultSpotifyPlaylist})
+	if len(items) != 100 {
+		t.Fatalf("expected 100 embedded fallback items, got %d", len(items))
+	}
+	if items[0].Track.YouTubeID == "" || items[0].Ref == "" {
+		t.Fatalf("incomplete fallback item: %+v", items[0])
+	}
+}

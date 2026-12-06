@@ -3,6 +3,7 @@ package library
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,6 +40,9 @@ const (
 	ytVisitorTTL             = 1 * time.Hour
 )
 
+//go:embed default_playlist.json
+var defaultPlaylistJSON []byte
+
 var thumbSizePattern = regexp.MustCompile(`=w\d+-h\d+[^&]*`)
 
 // YTMusic is a Provider that loads songs from a Spotify playlist and resolves
@@ -64,6 +68,7 @@ type YTMusic struct {
 	visitorData    string
 	visitorAt      time.Time
 	streams        map[string]cachedStream
+	previews       map[string]string
 	chunks         map[string][]byte
 	chunkOrder     []string
 }
@@ -308,9 +313,12 @@ func normalizeBrowsePlaylistID(id string) string {
 }
 
 type spotifyTrack struct {
-	Title    string `json:"title"`
-	Subtitle string `json:"subtitle"`
-	Duration int64  `json:"duration"` // milliseconds
+	Title        string `json:"title"`
+	Subtitle     string `json:"subtitle"`
+	Duration     int64  `json:"duration"` // milliseconds
+	AudioPreview struct {
+		URL string `json:"url"`
+	} `json:"audioPreview"`
 }
 
 type cachedCatalog struct {
@@ -339,15 +347,33 @@ func (y *YTMusic) Scan(ctx context.Context) ([]Item, error) {
 			if len(cached) > 0 {
 				return cached, nil
 			}
+			if fb := y.loadDefaultFallback(src); len(fb) > 0 {
+				return fb, nil
+			}
 			return nil, ferr
 		}
 		if len(spTracks) == 0 {
 			if len(cached) > 0 {
 				return cached, nil
 			}
+			if fb := y.loadDefaultFallback(src); len(fb) > 0 {
+				return fb, nil
+			}
 			return nil, errors.New("ytmusic: Spotify link contained no tracks")
 		}
-		items = y.resolveAll(ctx, spTracks)
+		var rerr error
+		items, rerr = y.resolveAll(ctx, spTracks)
+		if len(items) == 0 {
+			if len(cached) > 0 {
+				return cached, nil
+			}
+			if fb := y.loadDefaultFallback(src); len(fb) > 0 {
+				return fb, nil
+			}
+			if rerr != nil {
+				return nil, rerr
+			}
+		}
 	case srcYTBrowse:
 		items, err = y.fetchYouTubeBrowse(ctx, src.id)
 		if err != nil {
@@ -374,6 +400,33 @@ func (y *YTMusic) Scan(ctx context.Context) ([]Item, error) {
 	}
 	y.saveCatalogCache(cacheFile, src.cacheKey(), items)
 	return items, nil
+}
+
+func (y *YTMusic) loadDefaultFallback(src musicSource) []Item {
+	if y.SpotifyBaseURL != "" || src.kind != srcSpotifyPlaylist || src.id != DefaultSpotifyPlaylist {
+		return nil
+	}
+	var entries []struct {
+		Ref        string `json:"Ref"`
+		PreviewURL string `json:"PreviewURL"`
+		Track      Track  `json:"Track"`
+	}
+	if err := json.Unmarshal(defaultPlaylistJSON, &entries); err != nil || len(entries) == 0 {
+		return nil
+	}
+	items := make([]Item, 0, len(entries))
+	y.mu.Lock()
+	if y.previews == nil {
+		y.previews = map[string]string{}
+	}
+	for _, e := range entries {
+		if e.PreviewURL != "" {
+			y.previews[e.Track.ID] = e.PreviewURL
+		}
+		items = append(items, Item{Ref: e.Ref, Track: e.Track})
+	}
+	y.mu.Unlock()
+	return items
 }
 
 func (y *YTMusic) catalogCachePath(playlistID string) string {
@@ -500,14 +553,17 @@ func (y *YTMusic) fetchSpotifyTracks(ctx context.Context, src musicSource) ([]sp
 }
 
 func (y *YTMusic) postInnerTubeWebRemix(ctx context.Context, path string, body map[string]any) (any, error) {
-	body["context"] = map[string]any{
-		"client": map[string]any{
-			"clientName":    "WEB_REMIX",
-			"clientVersion": ytMusicClientVer,
-			"hl":            "en",
-			"gl":            "US",
-		},
+	vd := y.getVisitorData(ctx)
+	client := map[string]any{
+		"clientName":    "WEB_REMIX",
+		"clientVersion": ytMusicClientVer,
+		"hl":            "en",
+		"gl":            "US",
 	}
+	if vd != "" {
+		client["visitorData"] = vd
+	}
+	body["context"] = map[string]any{"client": client}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -519,8 +575,12 @@ func (y *YTMusic) postInnerTubeWebRemix(ctx context.Context, path string, body m
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", ytMusicUserAgent)
+	req.Header.Set("Cookie", "SOCS=CAI")
 	req.Header.Set("Origin", "https://music.youtube.com")
 	req.Header.Set("Referer", "https://music.youtube.com/")
+	if vd != "" {
+		req.Header.Set("X-Goog-Visitor-Id", vd)
+	}
 
 	resp, err := y.httpClient().Do(req)
 	if err != nil {
@@ -722,11 +782,13 @@ func extractNextData(htmlBytes []byte) ([]byte, error) {
 	return htmlBytes[start : start+end], nil
 }
 
-func (y *YTMusic) resolveAll(ctx context.Context, spTracks []spotifyTrack) []Item {
+func (y *YTMusic) resolveAll(ctx context.Context, spTracks []spotifyTrack) ([]Item, error) {
 	type indexed struct {
-		idx  int
-		item Item
-		ok   bool
+		idx     int
+		item    Item
+		preview string
+		err     error
+		ok      bool
 	}
 	results := make([]indexed, len(spTracks))
 	jobs := make(chan int, len(spTracks))
@@ -751,6 +813,7 @@ func (y *YTMusic) resolveAll(ctx context.Context, spTracks []spotifyTrack) []Ite
 				sp := spTracks[idx]
 				song, err := y.searchSong(ctx, sp)
 				if err != nil || song.VideoID == "" {
+					results[idx].err = err
 					continue
 				}
 				id := fmt.Sprintf("ytm-%03d-%s", idx+1, song.VideoID)
@@ -759,8 +822,9 @@ func (y *YTMusic) resolveAll(ctx context.Context, spTracks []spotifyTrack) []Ite
 					dur = float64(sp.Duration) / 1000.0
 				}
 				results[idx] = indexed{
-					idx: idx,
-					ok:  true,
+					idx:     idx,
+					preview: sp.AudioPreview.URL,
+					ok:      true,
 					item: Item{
 						Ref: song.ThumbURL,
 						Track: Track{
@@ -780,13 +844,24 @@ func (y *YTMusic) resolveAll(ctx context.Context, spTracks []spotifyTrack) []Ite
 	}
 	wg.Wait()
 
+	var firstErr error
 	items := make([]Item, 0, len(spTracks))
+	y.mu.Lock()
+	if y.previews == nil {
+		y.previews = map[string]string{}
+	}
 	for _, r := range results {
 		if r.ok {
+			if r.preview != "" {
+				y.previews[r.item.Track.ID] = r.preview
+			}
 			items = append(items, r.item)
+		} else if firstErr == nil && r.err != nil {
+			firstErr = r.err
 		}
 	}
-	return items
+	y.mu.Unlock()
+	return items, firstErr
 }
 
 type ytSongResult struct {
@@ -804,21 +879,84 @@ func (y *YTMusic) searchSong(ctx context.Context, sp spotifyTrack) (ytSongResult
 		"query":  query,
 		"params": ytMusicSongsParam,
 	})
+	if err == nil {
+		var renderers []map[string]any
+		collectSongRenderers(raw, &renderers, 5)
+		if len(renderers) > 0 {
+			best := pickBestSong(renderers, sp)
+			if best.VideoID != "" {
+				return best, nil
+			}
+		}
+		err = errors.New("no song results")
+	}
+	// Fallback to standard YouTube WEB search if music.youtube.com is blocked on a cloud IP.
+	if y.InnerTubeBaseURL == "" {
+		if fb, ferr := y.searchYouTubeWeb(ctx, sp); ferr == nil && fb.VideoID != "" {
+			return fb, nil
+		}
+	}
+	return ytSongResult{}, err
+}
+
+func (y *YTMusic) searchYouTubeWeb(ctx context.Context, sp spotifyTrack) (ytSongResult, error) {
+	vd := y.getVisitorData(ctx)
+	client := map[string]any{
+		"clientName":    "WEB",
+		"clientVersion": "2.20250101.00.00",
+		"hl":            "en",
+		"gl":            "US",
+	}
+	if vd != "" {
+		client["visitorData"] = vd
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"context": map[string]any{"client": client},
+		"query":   strings.TrimSpace(sp.Title + " " + sp.Subtitle + " official audio"),
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, y.playerBase()+"/youtubei/v1/search?prettyPrint=false", bytes.NewReader(payload))
 	if err != nil {
 		return ytSongResult{}, err
 	}
-
-	var renderers []map[string]any
-	collectSongRenderers(raw, &renderers, 5)
-	if len(renderers) == 0 {
-		return ytSongResult{}, errors.New("no song results")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", ytMusicUserAgent)
+	req.Header.Set("Cookie", "SOCS=CAI")
+	if vd != "" {
+		req.Header.Set("X-Goog-Visitor-Id", vd)
 	}
-
-	best := pickBestSong(renderers, sp)
-	if best.VideoID == "" {
-		return ytSongResult{}, errors.New("missing videoId")
+	resp, err := y.httpClient().Do(req)
+	if err != nil {
+		return ytSongResult{}, err
 	}
-	return best, nil
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ytSongResult{}, fmt.Errorf("youtube web search HTTP %d", resp.StatusCode)
+	}
+	var raw any
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); err != nil {
+		return ytSongResult{}, err
+	}
+	var vids []map[string]any
+	collectRenderer(raw, "videoRenderer", &vids, 3)
+	for _, v := range vids {
+		vid, _ := v["videoId"].(string)
+		if vid == "" {
+			continue
+		}
+		thumb := lastThumbURL(nestedAny(v, "thumbnail", "thumbnails"))
+		if thumb == "" {
+			thumb = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"
+		}
+		dur := parseClockDuration(runsText(nestedAny(v, "lengthText", "runs")))
+		return ytSongResult{
+			VideoID:  vid,
+			Title:    sp.Title,
+			Artist:   sp.Subtitle,
+			Duration: dur,
+			ThumbURL: thumb,
+		}, nil
+	}
+	return ytSongResult{}, errors.New("no web video results")
 }
 
 func collectSongRenderers(node any, out *[]map[string]any, limit int) {
@@ -1020,7 +1158,23 @@ func (y *YTMusic) OpenAudio(it Item) (Audio, error) {
 
 	st, err := y.resolveStream(ctx, videoID)
 	if err != nil {
-		return Audio{}, err
+		// If YouTube blocks the host IP (e.g. cloud datacenter), fall back to
+		// Spotify's CDN preview MP3 if available for this track.
+		if preview := y.getPreviewURL(it.Track.ID); preview != "" {
+			if pst, perr := y.resolvePreviewStream(ctx, preview); perr == nil {
+				y.mu.Lock()
+				if y.streams == nil {
+					y.streams = map[string]cachedStream{}
+				}
+				y.streams[videoID] = pst
+				y.mu.Unlock()
+				st = pst
+				err = nil
+			}
+		}
+		if err != nil {
+			return Audio{}, err
+		}
 	}
 	rs := &rangeReadSeeker{
 		size: st.size,
@@ -1029,7 +1183,10 @@ func (y *YTMusic) OpenAudio(it Item) (Audio, error) {
 		},
 	}
 	ext := ".m4a"
-	if strings.Contains(st.mime, "webm") {
+	switch {
+	case strings.Contains(st.mime, "mpeg"):
+		ext = ".mp3"
+	case strings.Contains(st.mime, "webm"):
 		ext = ".webm"
 	}
 	return Audio{
@@ -1038,6 +1195,26 @@ func (y *YTMusic) OpenAudio(it Item) (Audio, error) {
 		ModTime: time.Unix(0, 0),
 		MIME:    st.mime,
 		Close:   func() error { return nil },
+	}, nil
+}
+
+func (y *YTMusic) getPreviewURL(trackID string) string {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	return y.previews[trackID]
+}
+
+func (y *YTMusic) resolvePreviewStream(ctx context.Context, previewURL string) (cachedStream, error) {
+	size, err := y.probeContentLength(ctx, previewURL, ytMusicUserAgent)
+	if err != nil || size <= 0 {
+		return cachedStream{}, errors.New("ytmusic: preview stream unavailable")
+	}
+	return cachedStream{
+		url:     previewURL,
+		ua:      ytMusicUserAgent,
+		mime:    "audio/mpeg",
+		size:    size,
+		fetched: time.Now(),
 	}, nil
 }
 
