@@ -7,8 +7,7 @@ from websockets.sync.client import connect
 from gesture_controller import HandTracker
 from gesture_recognizer import GestureRecognizer
 
-WS_URL = "ws://localhost:8080/ws"
-
+WS_URL = "ws://127.0.0.1:8080/ws"
 
 class HandTuneClient:
     """Lightweight auto-reconnecting WebSocket client for HandTune."""
@@ -32,8 +31,10 @@ class HandTuneClient:
         try:
             self.ws = connect(self.url, open_timeout=1.0)
             print(f"[bridge] Connected to HandTune at {self.url}")
-        except Exception:
+        except Exception as e:
+            print(f"[bridge] Connection failed: {e}")
             self.ws = None
+
 
     def send(self, payload: dict):
         if self.ws is None:
