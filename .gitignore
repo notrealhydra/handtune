@@ -1,3 +1,8 @@
 handtune
 *.test
 .DS_Store
+
+.venv/
+__pycache__/
+*.pyc
+*.task
