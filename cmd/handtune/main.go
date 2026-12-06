@@ -1,4 +1,3 @@
-// Command handtune serves the HandTune gesture-controlled music UI.
 package main
 
 import (
@@ -37,9 +36,9 @@ func run() error {
 		music    = flag.String("music", envOr("HANDTUNE_MUSIC", ""), "folder of music files (mp3, flac, ogg, opus, m4a, aac, wav); empty = Spotify/YouTube Music playlist")
 		playlist = flag.String("playlist", envOr("HANDTUNE_PLAYLIST", library.DefaultSpotifyPlaylist), "Spotify playlist URL or ID resolved via YouTube Music (empty = demo library)")
 		demo     = flag.Bool("demo", false, "force the built-in demo library even if -music or -playlist is set")
-		webDir  = flag.String("web", "", "serve the UI from this folder instead of the embedded copy (for UI development)")
-		origins = flag.String("allow-origin", "", "comma-separated extra browser origins allowed to call the API (e.g. http://192.168.1.20:3000)")
-		showVer = flag.Bool("version", false, "print version and exit")
+		webDir   = flag.String("web", "", "serve the UI from this folder instead of the embedded copy (for UI development)")
+		origins  = flag.String("allow-origin", "", "comma-separated extra browser origins allowed to call the API (e.g. http://192.168.1.20:3000)")
+		showVer  = flag.Bool("version", false, "print version and exit")
 	)
 	flag.Parse()
 	if *showVer {
