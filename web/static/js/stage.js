@@ -165,8 +165,17 @@ export class Stage {
     this.cursor.x = x; this.cursor.y = y; this.cursor.visible = visible;
   }
 
-  hoveredTrack() {
+   hoveredTrack() {
     return this.hoverIdx >= 0 ? this.tiles[this.hoverIdx]?.track ?? null : null;
+  }
+
+  trackAt(px, py) {
+    let bestD = Infinity, best = null;
+    for (const t of this.tiles) {
+      const d = Math.hypot(t.gx - px, t.gy - py);
+      if (d < bestD) { bestD = d; best = t; }
+    }
+    return bestD <= CONFIG.hoverRadius * this.pitch ? best.track : null;
   }
 
   setPlaying(id, playing) {
