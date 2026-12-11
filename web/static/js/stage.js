@@ -266,16 +266,19 @@ export class Stage {
     }
     this.hoverIdx = hi;
 
-    const sp = this.mode === 'focus' ? FOCUS : GRID;
+        const sp = this.mode === 'focus' ? FOCUS : GRID;
+    const posK = sp.pos[0], posC = damping(...sp.pos);
+    const sizeK = sp.size[0], sizeC = damping(...sp.size);
+    const fadeK = sp.fade[0], fadeC = damping(...sp.fade);
     for (const t of this.tiles) {
       this.aim(t, now, n);
-      t.x.step(dt, sp.pos[0], damping(...sp.pos));
-      t.y.step(dt, sp.pos[0], damping(...sp.pos));
-      t.s.step(dt, sp.size[0], damping(...sp.size));
-      t.o.step(dt, sp.fade[0], damping(...sp.fade));
-      t.d.step(dt, sp.fade[0], damping(...sp.fade));
-      t.e.step(dt, sp.fade[0], damping(...sp.fade));
-      t.r.step(dt, sp.fade[0], damping(...sp.fade));
+      t.x.step(dt, posK, posC);
+      t.y.step(dt, posK, posC);
+      t.s.step(dt, sizeK, sizeC);
+      t.o.step(dt, fadeK, fadeC);
+      t.d.step(dt, fadeK, fadeC);
+      t.e.step(dt, fadeK, fadeC);
+      t.r.step(dt, fadeK, fadeC);
       this.paint(t);
     }
   }
@@ -357,7 +360,7 @@ export class Stage {
     if (ed !== t.ed) { t.edge.style.opacity = ed; t.ed = ed; }
     const rg = clamp(t.r.v, 0, 1).toFixed(3);
     if (rg !== t.rg) { t.ring.style.opacity = rg; t.rg = rg; }
-    const z = Math.round(t.s.v);
+      const z = Math.round(t.s.v / 8);
     if (z !== t.z) { t.el.style.zIndex = String(z); t.z = z; }
     if (t.hot !== t.hotApplied) { t.el.classList.toggle('hot', t.hot); t.hotApplied = t.hot; }
   }

@@ -57,9 +57,16 @@ export class Meta {
   }
 
   place({ x, y, width }) {
-    this.root.style.width = `${Math.round(width)}px`;
-    this.root.style.transform = `translate3d(${Math.round(x - width / 2)}px, ${Math.round(y)}px, 0)`;
+    const w = Math.round(width);
+    const px = Math.round(x - width / 2);
+    const py = Math.round(y);
+    const key = `${w}|${px}|${py}`;
+    if (key === this.lastPlaceKey) return;
+    this.lastPlaceKey = key;
+    this.root.style.width = `${w}px`;
+    this.root.style.transform = `translate3d(${px}px, ${py}px, 0)`;
   }
+  
 
   show(v) {
     if (v === this.visible) return;
