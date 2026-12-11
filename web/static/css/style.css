@@ -37,12 +37,12 @@ html, body {
 #cam {
   position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover;
   transform: scaleX(-1); opacity: 0; transition: opacity 1.2s ease;
-  filter: brightness(.62) saturate(.9);
+  
 }
 body.cam-on #cam { opacity: 1; }
 #scrim {
   position: fixed; inset: 0; pointer-events: none;
-  background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,.05) 0%, rgba(0,0,0,.5) 100%);
+  background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,.32) 0%, rgba(0,0,0,.68) 100%);
   transition: background .6s ease;
 }
 body.focus #scrim {
@@ -57,7 +57,7 @@ body.focus #scrim {
   border-radius: 1.2%; will-change: transform, opacity; contain: layout style;
   transform-origin: 50% 50%;
 }
-.tile.hot { box-shadow: 0 24px 90px rgba(0,0,0,.6); }
+.tile.hot { box-shadow: 0 14px 32px rgba(0,0,0,.55); }
 .tile img {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
   display: block; border-radius: inherit; pointer-events: none; -webkit-user-drag: none;
