@@ -102,7 +102,9 @@ function currentDuration() {
 function doSelect() {
   if (!started || !tracks.length) return;
 
-      const t = stage.hoveredTrack() || stage.trackAt(cur.tx, cur.ty);
+  if (stage.mode === 'grid') {
+    const t = stage.hoveredTrack();
+    if (!t) return;
     enterFocus(t);
     if (state?.trackId === t.id) {
       if (!state.playing) api.cmd('resume'); // already loaded: just carry on
@@ -125,7 +127,7 @@ function doSelect() {
     return;
   }
   api.cmd('toggle');
-
+}
 
 function playTrack(t) {
   enterFocus(t);
