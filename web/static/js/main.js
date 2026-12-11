@@ -58,11 +58,34 @@ input.addEventListener('cursor', (e) => {
 });
 
 // -------------------------------------------------------------- selection
+let focusHistoryPushed = false;
 
 function enterFocus(track) {
+  const wasGrid = stage.mode !== 'focus';
   stage.focusTrackId(track.id);
   setMeta(track);
+  if (wasGrid && !focusHistoryPushed) {
+    history.pushState({ handtune: 'focus' }, '');
+    focusHistoryPushed = true;
+  }
 }
+
+function exitFocus(fromPopState = false) {
+  if (stage.mode !== 'focus') return;
+  stage.exitFocus();
+  if (focusHistoryPushed) {
+    focusHistoryPushed = false;
+    if (!fromPopState) history.back();
+  }
+}
+
+addEventListener('popstate', () => {
+  if (stage.mode === 'focus') {
+    exitFocus(true);
+  } else {
+    focusHistoryPushed = false;
+  }
+});
 
 function setMeta(track) {
   if (metaTrackId === track.id) return;
@@ -124,7 +147,7 @@ function handleAction(a) {
   if (!started) return;
   switch (a.name) {
     case 'select': doSelect(); break;
-    case 'back': stage.exitFocus(); break;
+    case 'back': exitFocus(); break;
     case 'next': if (stage.mode === 'focus') step(1); else if (stage.changePage(1)) toast(`Page ${stage.page + 1} / ${stage.pages}`, 1200); break;
     case 'prev': if (stage.mode === 'focus') step(-1); else if (stage.changePage(-1)) toast(`Page ${stage.page + 1} / ${stage.pages}`, 1200); break;
     case 'next_track': step(1); break;
